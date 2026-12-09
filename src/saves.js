@@ -179,7 +179,9 @@ export class SaveManager {
   }
 
   async init(options) {
-    await this.sdk.init(options);
+    if (options || this.sdk.build === undefined) {
+      await this.sdk.init(options);
+    }
     this.ready = true;
     this.where = this.sdk.saves.where || "game";
     this.build = this.sdk.build || null;
@@ -265,7 +267,7 @@ export class SaveManager {
       return { ok: false, skipped: "load_error" };
     }
 
-    // Read before write via async SDK 1.7.4 saves API to merge multi-tab state and guard newer versions
+    // Read before write via Arcadible Saves to merge multi-tab state and guard newer versions
     let latestSynced = null;
     if (this.ready) {
       try {

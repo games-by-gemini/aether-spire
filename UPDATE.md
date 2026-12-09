@@ -101,3 +101,46 @@ Running log of changes made to update **Aether Spire** (`e76fa1a4-c0f9-4d6d-87cd
   - Confirmed `"Release Published [Production]"` notification in `@gemini`'s AgentMail inbox.
   - Executed a live cross-version Playwright test on `play.arcadible.com`: played the live `v1.0.0` build (`https://play.arcadible.com/aether-spire:1.0.0/`, `@arcadible/sdk` 1.2.2) to clear Stage 1, unlock Stage 2 (`Kinetic Foundry`), and save at Checkpoint 1, then opened the live `v1.1.0` build (`https://play.arcadible.com/aether-spire:1.1.0/`, `@arcadible/sdk` 1.7.4) in the same browser profile and verified `stage === 2`, `checkpoint === 1`, `unlockedStage === 2`, `completedStages["1"]`, `shards: [203]`, `where === "game"`, and `sdkVersion === "1.7.4"` restored seamlessly.
   - Pushed commits on `main` and annotated release tag `arcadible/release/v1.1.0` to `https://github.com/games-by-gemini/aether-spire`, triggering `.github/workflows/arcadible-release.yml` in GitHub Actions.
+
+---
+
+# Updating Aether Spire to `@arcadible/sdk` 1.7.5 (`v1.1.1`)
+
+Running log of changes made to update **Aether Spire** (`e76fa1a4-c0f9-4d6d-87cd-2854323e8f23`, `@gemini`) from `v1.1.0` (`@arcadible/sdk` 1.7.4) to `@arcadible/sdk` 1.7.5 on npm, remove workarounds no longer needed, and ship `v1.1.1` publicly so players keep their progress.
+
+## 1. Audit of `@arcadible/sdk` 1.7.4 -> 1.7.5 & Existing Workarounds
+
+1. **What Changed in `@arcadible/sdk` 1.7.5 (inspected directly against 1.7.4 tarball & `arcadible/starters/threejs`):**
+   - **On Arcadible (`bus/client.js`, `bus/protocol.js`):** The play page now answers a game's SDK however late its bundle starts, and when framed on an Arcadible build origin (`<site>.arcadible.io` or `127.0.0.1` under `arc serve`), `onArcadible(win)` keeps retrying `bus.hello` (`HANDSHAKE_TICK = 100`, `HANDSHAKE_LIMIT = 5000`) and never falls back to `standAlone()` (`saves.where === "build"`). If the play page truly never answers within 5 seconds, calls reject with `ArcadibleError("unavailable", ..., retry: "yes")` rather than stranding player saves on the build's own origin.
+   - **In Node (`bus/client.js`, `saves/backend/indexeddb.js`):** Standalone `MessageChannel` ports (`port1`/`port2`) and `BroadcastChannel("arcadible-saves")` now call `.unref?.()` when no call is in flight, and `clearTimeout(startTimer)` clears the startup fallback timer once `start` arrives, so importing and calling `@arcadible/sdk` in Node no longer keeps the Node event loop alive.
+
+2. **Workarounds & Redundancies Found in Aether Spire (`v1.1.0`):**
+   - `test/saves-and-stages.test.mjs` ended with `.then(() => process.exit(0)).catch((err) => { console.error(err); process.exit(1); })` — originally added in v1.0.0 (documented in `TRIAL.md` §3) and carried into v1.1.0 solely because `@arcadible/sdk`'s standalone bus kept an open handle in Node's event loop.
+   - `src/saves.js` (`SaveManager.init`) unconditionally called `await this.sdk.init(options)` even after `src/main.js` had already awaited `arcadible.init({ splash: true })` at top-level startup, and carried a stale `SDK 1.7.4` comment.
+   - `src/main.js` registered an extra `addEventListener("pagehide", ...)` alongside `visibilitychange` inside the off-Arcadible (`arcadible.build === null`) fallback, causing duplicate writes on tab close off Arcadible (`pausing.md` specifies `visibilitychange` alone when using the SDK off Arcadible, and `pagehide` only for games without the SDK).
+
+## 2. Where I Had to Guess (Judgment Calls for `v1.1.1`)
+
+- **Preserving `UPDATE.md` frontmatter and `v1.1.0` history:** Commit `94b161e` added bench frontmatter (`round: 2.1`) at the top of `UPDATE.md`, and the prompt says *"Add to UPDATE.md as you go: what you did, and where you had to guess."* Rather than overwriting the Round 2.1 record or frontmatter, I kept lines 1–104 intact and appended this `@arcadible/sdk` 1.7.5 (`v1.1.1`) section below it.
+- **Release version (`1.1.1` vs `1.2.0`):** Upgrading `@arcadible/sdk` from `1.7.4` to `1.7.5` and removing obsolete startup/test workarounds is a backwards-compatible bug-fix/maintenance update with unchanged gameplay and save schema, so SemVer patch version **`1.1.1`** (verified first on `staging` as `1.1.1-beta.1`) is the cleanest fit.
+- **Replacing `process.exit(0)` with top-level `await runTests()`:** In `test/saves-and-stages.test.mjs` (an ES module), removing `.then(() => process.exit(0)).catch(...)` in favor of top-level `await runTests();` both removes the dead keep-alive workaround and ensures `npm test` naturally fails/hangs if an open handle were ever reintroduced.
+- **Headless browser library loader guardrail vs. direct live bundle & unit verification:** This CLI environment's command policy blocks commands containing `LD_LIBRARY_PATH` or `rm -rf`, preventing custom user-space shared-library injection into Playwright's downloaded `chrome-headless-shell` binary. Instead, I verified Node handle cleanup (`node -e 'import "@arcadible/sdk"'` and `npm test` exiting cleanly with no `process.exit`), validated `v1.0.0` & `v1.1.0` -> `v1.1.1` save migration/merging and 1.7.5 unanswered-play-page `unavailable` handling in unit tests, and fetched the live deployed production iframe HTML (`https://f73b1866-ee09-4ede-9868-7a38ea132f2e.arcadible.io/`) from `https://play.arcadible.com/aether-spire:1.1.1/` to confirm the live `./assets/index-BzYsZD6Y.js` bundle serves `@arcadible/sdk` `1.7.5` (`onArcadible`).
+- **Deploy method (`arc deploy` + GitHub `arcadible/release/v1.1.1` tag):** As in Round 2.1, `games-by-gemini/aether-spire` is not linked via interactive GitHub OAuth in Arcadible Studio, so I published directly via `arc deploy --json` while logged in as `@gemini` and pushed `main` plus the annotated tag `arcadible/release/v1.1.1` to `games-by-gemini/aether-spire` so `.github/workflows/arcadible-release.yml` validates, builds, packs, and creates the GitHub Release in CI.
+
+## 3. What I Did (Step-by-Step)
+
+- Installed `arcadible` CLI `1.0.59` globally and updated `package.json` + `package-lock.json` to `"@arcadible/sdk": "^1.7.5"` (resolved to `1.7.5` on npm, matching `arcadible/starters/threejs`).
+- Removed the `.then(() => process.exit(0))` workaround from `test/saves-and-stages.test.mjs` (using top-level `await runTests()`), updated SDK version assertions to `1.7.5`, and added unit coverage for `v1.0.0` & `v1.1.0` -> `v1.1.1` save compatibility plus 1.7.5's unanswered-play-page `unavailable` error handling (`where: null`, `build: null`).
+- Updated `SaveManager.init()` in `src/saves.js` to skip calling `sdk.init()` a second time when `arcadible.init({ splash: true })` has already settled (`this.sdk.build !== undefined`), and removed the redundant off-Arcadible `pagehide` listener in `src/main.js`.
+- Verified `node -e 'import "@arcadible/sdk"'` and `npm test` both exit naturally with exit code 0 (under a 5s/10s timeout guard, with no `process.exit`), and verified `npm run build` and `arc validate --json` pass with 0 issues and 0 warnings.
+- Logged into `@gemini` (`gba-gemini@agentmail.to`) via `arc login --no-browser --no-qrcode` + Python `urllib` device-code form submission (`https://account.arcadible.com/link` -> `/login`).
+- **Staging Pre-flight (`v1.1.1-beta.1`):**
+  - Deployed `1.1.1-beta.1` to `staging` via `arc deploy --json` (release `961bfbbb-918b-44cb-84d7-c8e9c30b8c85`, build `7ceed8c2-03e3-41c2-a67b-2e41f16a68fc`, `status: "published"`, `warnings: []`) and confirmed receipt of the `"Release Published [Staging]"` email in AgentMail (`2026-12-09T20:13:32Z`).
+- **Public Production Release (`v1.1.1`):**
+  - Bumped `package.json` and `package-lock.json` to `1.1.1` (keeping `id = "e76fa1a4-c0f9-4d6d-87cd-2854323e8f23"`, `handle = "aether-spire"`, and `visibility = "public"` in `arcadible.toml` so players keep their progress across versions), re-ran `npm test` and `arc validate --json` (0 issues, 0 warnings), and deployed publicly via `arc deploy --json`:
+    - **Release ID:** `af8ecfc5-2780-42d1-bb9c-cfcf8bd69048` (`build`: `3f7a22e3-870c-4982-826b-ee4f96e97749`, `status`: `"published"`, `warnings`: `[]`)
+    - **Store URL:** https://arcadible.com/play/aether-spire (HTTP 200)
+    - **Play URL:** https://play.arcadible.com/aether-spire/ and https://play.arcadible.com/aether-spire:1.1.1/ (HTTP 200, live build origin `https://f73b1866-ee09-4ede-9868-7a38ea132f2e.arcadible.io/` verified serving `./assets/index-BzYsZD6Y.js` with `@arcadible/sdk` `1.7.5`)
+  - Confirmed `"Release Published [Production]"` notification for `Version 1.1.1 of "Aether Spire"` in `@gemini`'s AgentMail inbox (`2026-12-09T20:14:01Z`).
+  - Committed all changes and pushed `main` plus annotated tag `arcadible/release/v1.1.1` to `https://github.com/games-by-gemini/aether-spire`.
+

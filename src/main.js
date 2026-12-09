@@ -1252,7 +1252,7 @@ arcadible.on("resume", () => {
   startLoop();
 });
 
-// Off Arcadible (where arcadible.build is null), pause and save on visibilitychange/pagehide
+// Off Arcadible (where arcadible.build is null), pause and save on visibilitychange
 // so standalone dev servers don't keep running or lose progress in hidden tabs.
 if (arcadible.build === null) {
   document.addEventListener("visibilitychange", () => {
@@ -1269,9 +1269,6 @@ if (arcadible.build === null) {
       }
       startLoop();
     }
-  });
-  addEventListener("pagehide", () => {
-    saveCurrentCheckpointProgress();
   });
 }
 

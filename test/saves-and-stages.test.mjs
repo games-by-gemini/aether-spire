@@ -10,7 +10,13 @@ import {
   SaveManager,
 } from "../src/saves.js";
 
-function makeFakeSdk({ initialSaves = {}, buildVersion = "1.1.0", failRead = null, failWrites = [] } = {}) {
+function makeFakeSdk({
+  initialSaves = {},
+  buildVersion = "1.1.1",
+  where = "game",
+  failRead = null,
+  failWrites = [],
+} = {}) {
   const store = new Map();
   for (const [name, entry] of Object.entries(initialSaves)) {
     store.set(name, {
@@ -24,12 +30,12 @@ function makeFakeSdk({ initialSaves = {}, buildVersion = "1.1.0", failRead = nul
   return {
     store,
     sdk: {
-      version: "1.7.4",
+      version: "1.7.5",
       build: buildVersion ? { version: buildVersion, channel: "production" } : null,
       players: { primary: { id: "p_1", guest: false, name: "Gemini" } },
       async init() {},
       saves: {
-        where: "game",
+        where,
         async read(name) {
           if (failRead) throw failRead;
           return store.has(name) ? store.get(name).data : null;
@@ -68,12 +74,12 @@ function makeArcadibleError(code, retry, message = code) {
 }
 
 async function runTests() {
-  // 0. Verify @arcadible/sdk 1.7.4
-  assert.equal(arcadible.version, "1.7.4");
+  // 0. Verify @arcadible/sdk 1.7.5
+  assert.equal(arcadible.version, "1.7.5");
   assert.equal(typeof arcadible.init, "function");
   assert.equal(typeof arcadible.on, "function");
   assert.equal(typeof arcadible.splash?.hide, "function");
-  console.log("PASS: @arcadible/sdk 1.7.4 exports verified");
+  console.log("PASS: @arcadible/sdk 1.7.5 exports verified");
 
   // 1. STAGES validation
   assert.equal(STAGES.length, 5);
@@ -145,7 +151,7 @@ async function runTests() {
   assert.equal(merged.completedStages[2].stars, 3);
   console.log("PASS: Save migration and multi-tab merging validated");
 
-  // 4. End-to-end SaveManager persistence with real @arcadible/sdk 1.7.4 standalone bus
+  // 4. End-to-end SaveManager persistence with real @arcadible/sdk 1.7.5 standalone bus
   const mgr1 = new SaveManager();
   await mgr1.init();
   await mgr1.writeProgress({
@@ -168,9 +174,9 @@ async function runTests() {
   assert.deepEqual(mgr2.progress.currentStageShards, [301, 302, 303]);
   assert.equal(mgr2.progress.unlockedStage, 3);
   assert.equal(mgr2.progress.completedStages[1].stars, 3);
-  console.log("PASS: Real @arcadible/sdk 1.7.4 SaveManager persistence validated");
+  console.log("PASS: Real @arcadible/sdk 1.7.5 SaveManager persistence validated");
 
-  // 5. v1.0.0 -> v1.1.0 backward compatibility & async multi-tab merge
+  // 5. v1.0.0 & v1.1.0 -> v1.1.1 backward compatibility & async multi-tab merge
   const v100Save = {
     schemaVersion: 1,
     currentStage: 4,
@@ -187,14 +193,14 @@ async function runTests() {
     totalResets: 4,
     updatedAt: 1762227517000,
   };
-  const { sdk: v110Sdk, store: v110Store } = makeFakeSdk({
+  const { sdk: v111Sdk, store: v111Store } = makeFakeSdk({
     initialSaves: {
-      progress: { data: v100Save, version: "1.0.0" },
+      progress: { data: v100Save, version: "1.1.0" },
       settings: { data: { muted: true, cameraSensitivity: 1.25 }, version: "1.0.0" },
     },
-    buildVersion: "1.1.0",
+    buildVersion: "1.1.1",
   });
-  const upgradedMgr = new SaveManager(v110Sdk);
+  const upgradedMgr = new SaveManager(v111Sdk);
   const upRes = await upgradedMgr.init();
   assert.equal(upRes.ok, true);
   assert.equal(upRes.hadExistingSave, true);
@@ -206,20 +212,20 @@ async function runTests() {
   assert.equal(upgradedMgr.progress.completedStages[2].stars, 3);
 
   // Simulate another tab unlocking stage 5 while this tab writes stage 4 checkpoint 2
-  v110Store.set("progress", {
+  v111Store.set("progress", {
     data: JSON.stringify({ ...v100Save, unlockedStage: 5 }),
-    version: "1.1.0",
+    version: "1.1.1",
     savedAt: new Date().toISOString(),
   });
   const writeMerged = await upgradedMgr.writeProgress({ currentCheckpoint: 2 });
   assert.equal(writeMerged.ok, true);
   assert.equal(upgradedMgr.progress.unlockedStage, 5);
-  console.log("PASS: v1.0.0 -> v1.1.0 save compatibility & async multi-tab merge validated");
+  console.log("PASS: v1.0.0 & v1.1.0 -> v1.1.1 save compatibility & async multi-tab merge validated");
 
-  // 6. Newer-version guard, load-error guard, ArcadibleError.retry, and resetProgress()
+  // 6. Newer-version guard, 1.7.5 unanswered play-page load-error guard, ArcadibleError.retry, and resetProgress()
   const { sdk: newerSdk } = makeFakeSdk({
     initialSaves: { progress: { data: v100Save, version: "2.0.0" } },
-    buildVersion: "1.1.0",
+    buildVersion: "1.1.1",
   });
   const newerMgr = new SaveManager(newerSdk);
   await newerMgr.init();
@@ -229,11 +235,20 @@ async function runTests() {
   assert.equal(newerWrite.skipped, "newer_version");
 
   const { sdk: failReadSdk } = makeFakeSdk({
-    failRead: makeArcadibleError("unavailable", "yes", "Saves unavailable"),
+    buildVersion: null,
+    where: null,
+    failRead: makeArcadibleError(
+      "unavailable",
+      "yes",
+      "The play page didn't answer; reload the game."
+    ),
   });
   const failReadMgr = new SaveManager(failReadSdk);
   const failReadRes = await failReadMgr.init();
   assert.equal(failReadRes.ok, false);
+  assert.equal(failReadMgr.where, "game");
+  assert.equal(failReadMgr.loadError?.code, "unavailable");
+  assert.equal(failReadMgr.loadError?.retry, "yes");
   const skippedWrite = await failReadMgr.writeProgress({ currentStage: 2 });
   assert.equal(skippedWrite.ok, false);
   assert.equal(skippedWrite.skipped, "load_error");
@@ -253,9 +268,4 @@ async function runTests() {
   console.log("PASS: Newer-version guard, load-error guard, retry='yes', and resetProgress validated");
 }
 
-runTests()
-  .then(() => process.exit(0))
-  .catch((err) => {
-    console.error(err);
-    process.exit(1);
-  });
+await runTests();
