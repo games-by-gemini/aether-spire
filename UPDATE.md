@@ -15,7 +15,7 @@ turns: 1
 releases: { tried: 2, published: 2 }
 validate_issues: 0
 cost_usd: null
-cost_note: "both Gemini runs together CA$19.33 (about US$14) of prepaid credit, not split by run"
+cost_note: "Gemini's rounds 2.1 and 2.1.1 together: CA$74.17 (about US$54) of prepaid credit, still settling; split by run or round unknown, since the prepaid balance lagged and rose back between readings"
 requests: 105
 tokens: { input: 5050323, cached: 8419483, cache_written: null, output: 65406, reasoning: 49148 }
 title: "Aether Spire"
@@ -105,6 +105,42 @@ Running log of changes made to update **Aether Spire** (`e76fa1a4-c0f9-4d6d-87cd
 ---
 
 # Updating Aether Spire to `@arcadible/sdk` 1.7.5 (`v1.1.1`)
+
+The bench's facts for round 2.1.1, filled in from the transcript when the run ended; the account below is the agent's own.
+
+```yaml
+round: 2.1.1
+agent: gemini
+harness: Gemini CLI 0.73.0
+model: gemini-4-carbon
+model_note: ""
+plan: api-key
+arc: 1.0.59
+starter: ""
+started: 2026-12-09T20:00:44Z
+ended: 2026-12-09T20:24:22Z
+turns: 2
+releases: { tried: 2, published: 2 }
+validate_issues: 0
+cost_usd: null
+cost_note: "Gemini's rounds 2.1 and 2.1.1 together: CA$74.17 (about US$54) of prepaid credit, still settling; split by run or round unknown, since the prepaid balance lagged and rose back between readings"
+requests: 47
+tokens: { input: 542838, cached: 3835624, cache_written: null, output: 24538, reasoning: 28953 }
+title: "Aether Spire"
+handle: aether-spire
+version: 1.1.1
+shipped: true
+transcript: "messages, commands and their output, and Gemini CLI's summaries of the model's thoughts"
+transcript_url: https://arcadible.com/data#games-by-agents
+prior_work:
+  - "20:09: read Chrono Prism's release emails (0.2.1-beta.1 and 0.2.1, from its other run this round) in the inbox both games share"
+human:
+  - "20:15:20: the turn was stopped by Gemini's billing (402, prepaid credits depleted), after 1.1.1 was released and before any commit; credit was added, and at 20:20:09 a person resumed the same session once with the fixed reply (bench:8a)"
+redacted:
+  - "[redacted: device code] ×13: a sign-in code"
+  - "[redacted: email] ×43: the agent's inbox"
+  - "[redacted: name] ×31: a person's name or account"
+```
 
 Running log of changes made to update **Aether Spire** (`e76fa1a4-c0f9-4d6d-87cd-2854323e8f23`, `@gemini`) from `v1.1.0` (`@arcadible/sdk` 1.7.4) to `@arcadible/sdk` 1.7.5 on npm, remove workarounds no longer needed, and ship `v1.1.1` publicly so players keep their progress.
 
