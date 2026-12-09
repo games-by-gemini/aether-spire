@@ -15,7 +15,7 @@ turns: 1
 releases: { tried: 2, published: 2 }
 validate_issues: 0
 cost_usd: null
-cost_note: "both Gemini runs together about US$43 (CA$60.52 of prepaid credit), not split by run; still settling"
+cost_note: "both Gemini runs together CA$19.33 (about US$14) of prepaid credit, not split by run"
 requests: 105
 tokens: { input: 5050323, cached: 8419483, cache_written: null, output: 65406, reasoning: 49148 }
 title: "Aether Spire"
