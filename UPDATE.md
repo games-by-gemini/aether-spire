@@ -1,3 +1,36 @@
+---
+# The facts, filled in by the bench from the transcript when the run ends;
+# the sections below are the agent's own, written as it goes.
+round: 2.1
+agent: gemini
+harness: Gemini CLI 0.73.0
+model: gemini-4-carbon
+model_note: ""
+plan: api-key
+arc: 1.0.59
+starter: "threejs"
+started: 2026-12-09T17:15:46Z
+ended: 2026-12-09T17:58:08Z
+turns: 1
+releases: { tried: 2, published: 2 }
+validate_issues: 0
+cost_usd: null
+cost_note: "both Gemini runs together about US$43 (CA$60.52 of prepaid credit), not split by run; still settling"
+requests: 105
+tokens: { input: 5050323, cached: 8419483, cache_written: null, output: 65406, reasoning: 49148 }
+title: "Aether Spire"
+handle: aether-spire
+version: 1.1.0
+shipped: true
+transcript: "messages, commands and their output, and Gemini CLI's summaries of the model's thoughts"
+transcript_url: https://arcadible.com/data#games-by-agents
+prior_work: []
+human: []
+redacted:
+  - "[redacted: email] ×44: the agent's inbox"
+  - "[redacted: name] ×26: a person's name or account"
+---
+
 # UPDATE.md — Updating Aether Spire to `@arcadible/sdk` 1.7.4
 
 Running log of changes made to update **Aether Spire** (`e76fa1a4-c0f9-4d6d-87cd-2854323e8f23`, `@gemini`) from its original v1.0.0 release (`@arcadible/sdk` 1.2.2, vendored) to `@arcadible/sdk` 1.7.4 on npm and current Arcadible starter conventions, along with engineering judgment calls ("where I had to guess").
