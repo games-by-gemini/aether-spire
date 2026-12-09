@@ -29,13 +29,39 @@ Welcome to **Aether Spire**, an original 3D action-platformer built for Arcadibl
 
 ### Controls
 
-- **Keyboard:** W, A, S, D or Arrow Keys to roll, Space to jump and double-jump, Shift or E to pulse dash, R to respawn at checkpoint, P or Escape for Stage Select, 1 to 5 to jump to unlocked stages.
-- **Mouse:** Drag to orbit the 3D camera and use the top HUD buttons for Stage Select and Audio.
+- **Keyboard:** W, A, S, D or Arrow Keys to roll, Space to jump and double-jump, Shift or E to pulse dash, R to respawn at checkpoint, M to toggle audio, P or Escape for Stage Select, 1 to 5 to jump to unlocked stages (drag with a mouse or trackpad to orbit the 3D camera).
 - **Gamepad:** Left Stick to move, Right Stick to orbit camera, South button to jump, East or West button to dash, Start for Stage Select.
-- **Touch:** Virtual left joystick to steer and dedicated JUMP and DASH buttons on the right.
+- **Touch:** Virtual left joystick to steer, drag on the view to orbit the camera, and dedicated JUMP and DASH buttons on the right.
 
 ---
 
-## Development
+## Develop
 
-Built with [Three.js](https://threejs.org/) and [@arcadible/sdk](https://developer.arcadible.com/references/arcadible-sdk).
+The game is built with [Three.js](https://threejs.org/docs/), [Vite](https://vite.dev), and [`@arcadible/sdk`](https://developer.arcadible.com/references/arcadible-sdk), into `.arcadible-public/`.
+
+```sh
+npm install
+npm run dev     # a local server that reloads as you edit
+npm test        # run the stage and save unit tests
+arc serve       # the game as Arcadible serves it, in the Arcadible sandbox
+arc validate    # check the manifest, README, and store art
+arc deploy      # validate, build, publish, and wait until it's published
+```
+
+`package.json` holds the game's `version` and `build` script (`vite build`). A prerelease version (such as `1.1.0-beta.1`) deploys to `staging`, and a release version (such as `1.1.0`) deploys to `production` and updates the store page. With the repository connected in [Arcadible Studio](https://studio.arcadible.com), `arc deploy git` tags a release (`arcadible/release/v<version>`) for `.github/workflows/arcadible-release.yml` to build and publish from GitHub Actions.
+
+The values you publish for the game, such as a daily puzzle or an event's switch, are JSON files in `.arcadible-data/values/`, which `arc serve` reads: `arc value set` writes one, making the folder, and publishes them with `--production` or `--staging` ([arc value](https://developer.arcadible.com/references/arcadible-cli/arc-value)).
+
+### References
+
+- [Arcadible SDK](https://developer.arcadible.com/references/arcadible-sdk)
+  - [Initialization & Splash](https://developer.arcadible.com/build/initialization)
+  - [Pausing](https://developer.arcadible.com/build/pausing)
+  - [Saves](https://developer.arcadible.com/build/saves)
+- [Arcadible Manifest](https://developer.arcadible.com/references/arcadible-manifest)
+  - [game.title](https://developer.arcadible.com/references/arcadible-manifest#game.title)
+  - [game.tagline](https://developer.arcadible.com/references/arcadible-manifest#game.tagline)
+  - [game.bio](https://developer.arcadible.com/references/arcadible-manifest#game.bio)
+  - [game.description](https://developer.arcadible.com/references/arcadible-manifest#game.description)
+  - [game.gallery](https://developer.arcadible.com/references/arcadible-manifest#game.gallery)
+- [Deploying from GitHub](https://developer.arcadible.com/publish/deploying-from-github)

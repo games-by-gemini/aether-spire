@@ -1,4 +1,5 @@
-import * as THREE from "./vendor/three.module.js";
+import { arcadible } from "@arcadible/sdk";
+import * as THREE from "three";
 import { STAGES } from "./stages.js";
 import { SaveManager } from "./saves.js";
 import { SoundEngine } from "./audio.js";
@@ -17,6 +18,7 @@ const GAME_KEYS = new Set([
   "ShiftRight",
   "KeyE",
   "KeyR",
+  "KeyM",
   "KeyP",
   "Escape",
   "Digit1",
@@ -48,7 +50,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 260);
 
 const sound = new SoundEngine();
-const saveManager = new SaveManager();
+const saveManager = new SaveManager(arcadible);
 
 // UI elements
 const uiStageBadge = document.getElementById("ui-stage-badge");
@@ -68,6 +70,7 @@ const modalOverlay = document.getElementById("modal-overlay");
 const stageListEl = document.getElementById("stage-list");
 const btnResume = document.getElementById("btn-resume");
 const btnRestartStage = document.getElementById("btn-restart-stage");
+const btnResetProgress = document.getElementById("btn-reset-progress");
 
 let toastTimeout = null;
 function showToast(text, duration = 2400) {
@@ -441,6 +444,11 @@ function respawnAtActiveCheckpoint(countReset = true) {
   player.dashCooldown = 0;
   cameraYaw = 0;
 
+  playerGroup.position.copy(player.pos);
+  playerLight.position.copy(player.pos).add(new THREE.Vector3(0, 1.5, 0));
+  camera.position.set(player.pos.x, player.pos.y + 4.2, player.pos.z + 8.8);
+  camera.lookAt(player.pos.x, player.pos.y + 0.65, player.pos.z - 2.2);
+
   if (countReset) {
     sound.fall();
     saveManager.writeProgress({
@@ -553,6 +561,9 @@ function triggerDash() {
   spawnParticles(player.pos, activeStage.theme.secondary, 16);
 }
 
+let stageTransitionRemaining = 0;
+let pendingNextStageId = null;
+
 async function completeCurrentStage() {
   if (stageTransitioning) return;
   stageTransitioning = true;
@@ -610,18 +621,18 @@ async function completeCurrentStage() {
       : `Spire Ascended! All 5 Stages Mastered — Looping to Stage 1!`
   );
 
-  setTimeout(() => {
-    stageTransitioning = false;
-    buildStageScene(nextStageId, 0, [], 0);
-  }, 950);
+  pendingNextStageId = nextStageId;
+  stageTransitionRemaining = 0.95;
 }
 
 // Poll Gamepad API every frame
 let prevGamepadJump = false;
 let prevGamepadDash = false;
 let prevGamepadStart = false;
+let arcadiblePaused = false;
+
 function readGamepadInput() {
-  if (!navigator.getGamepads) return { x: 0, y: 0, camX: 0 };
+  if (arcadiblePaused || !navigator.getGamepads) return { x: 0, y: 0, camX: 0 };
   const pads = navigator.getGamepads();
   for (const pad of pads) {
     if (!pad || !pad.connected) continue;
@@ -647,7 +658,19 @@ function readGamepadInput() {
 }
 
 function stepSimulation(dt, timeSec) {
-  if (paused || stageTransitioning) return;
+  if (paused || arcadiblePaused) return;
+  if (stageTransitioning) {
+    if (pendingNextStageId !== null) {
+      stageTransitionRemaining -= dt;
+      if (stageTransitionRemaining <= 0) {
+        const nextId = pendingNextStageId;
+        pendingNextStageId = null;
+        stageTransitioning = false;
+        buildStageScene(nextId, 0, [], 0);
+      }
+    }
+    return;
+  }
 
   stageElapsed += dt;
   if (player.dashCooldown > 0) player.dashCooldown = Math.max(0, player.dashCooldown - dt);
@@ -922,30 +945,92 @@ function resize() {
   renderer.setSize(width, height, false);
   camera.aspect = aspect;
   camera.updateProjectionMatrix();
+  renderer.render(scene, camera);
 }
 
 let lastTime = performance.now();
+let running = false;
+let frameId = 0;
+
 function frame(now) {
+  if (!running) return;
   const dt = Math.min((now - lastTime) / 1000, 0.1);
   lastTime = now;
   const timeSec = now / 1000;
   stepSimulation(dt, timeSec);
   renderer.render(scene, camera);
-  requestAnimationFrame(frame);
+  if (running) {
+    frameId = requestAnimationFrame(frame);
+  }
+}
+
+function startLoop() {
+  if (running || arcadiblePaused) return;
+  running = true;
+  lastTime = performance.now();
+  frameId = requestAnimationFrame(frame);
+}
+
+function stopLoop() {
+  running = false;
+  if (frameId) {
+    cancelAnimationFrame(frameId);
+    frameId = 0;
+  }
+}
+
+function toggleMute() {
+  sound.unlock();
+  const nextMuted = !sound.muted;
+  sound.setMuted(nextMuted);
+  saveManager.saveSettings({ muted: nextMuted });
+  updateHUD();
+}
+
+// Touch virtual joystick & buttons
+const joystickEl = document.getElementById("touch-joystick");
+const knobEl = document.getElementById("touch-knob");
+let joyPointerId = null;
+
+function releaseHeldInputs() {
+  keysDown.clear();
+  pointerDrag = null;
+  joyPointerId = null;
+  touchVector.x = 0;
+  touchVector.y = 0;
+  knobEl.style.transform = "translate(-50%, -50%)";
+  prevGamepadJump = false;
+  prevGamepadDash = false;
+  prevGamepadStart = false;
+}
+
+function saveCurrentCheckpointProgress() {
+  if (stageTransitioning && pendingNextStageId !== null) {
+    // completeCurrentStage already wrote the cleared stage's progress
+    return Promise.resolve({ ok: true, progress: saveManager.progress });
+  }
+  return saveManager.writeProgress({
+    currentStage: activeStage.id,
+    currentCheckpoint: activeCheckpointIndex,
+    currentStageShards: Array.from(collectedShardIds),
+    currentStageElapsed: Number(stageElapsed.toFixed(1)),
+  });
 }
 
 // Event listeners
 addEventListener("contextmenu", (e) => e.preventDefault());
 
 addEventListener("keydown", (e) => {
-  sound.unlock();
   if (GAME_KEYS.has(e.code)) e.preventDefault();
+  if (arcadiblePaused) return;
+  sound.unlock();
   keysDown.add(e.code);
 
   if (e.repeat) return;
   if (e.code === "Space") triggerJump();
   if (e.code === "ShiftLeft" || e.code === "ShiftRight" || e.code === "KeyE") triggerDash();
   if (e.code === "KeyR") respawnAtActiveCheckpoint(true);
+  if (e.code === "KeyM") toggleMute();
   if (e.code === "KeyP" || e.code === "Escape") setModalOpen(!paused);
 
   // Quick stage select for unlocked stages
@@ -965,20 +1050,21 @@ addEventListener("keyup", (e) => {
 canvas.addEventListener(
   "touchstart",
   (e) => {
-    sound.unlock();
+    if (!arcadiblePaused) sound.unlock();
     e.preventDefault();
   },
   { passive: false }
 );
 
 canvas.addEventListener("pointerdown", (e) => {
+  if (arcadiblePaused) return;
   sound.unlock();
   canvas.setPointerCapture(e.pointerId);
   pointerDrag = { id: e.pointerId, x: e.clientX, y: e.clientY };
 });
 
 canvas.addEventListener("pointermove", (e) => {
-  if (pointerDrag?.id !== e.pointerId) return;
+  if (arcadiblePaused || pointerDrag?.id !== e.pointerId) return;
   const dx = e.clientX - pointerDrag.x;
   pointerDrag.x = e.clientX;
   cameraYaw -= dx * 0.0065 * (saveManager.settings.cameraSensitivity || 1.0);
@@ -990,12 +1076,8 @@ function endPointerDrag(e) {
 canvas.addEventListener("pointerup", endPointerDrag);
 canvas.addEventListener("pointercancel", endPointerDrag);
 
-// Touch virtual joystick & buttons
-const joystickEl = document.getElementById("touch-joystick");
-const knobEl = document.getElementById("touch-knob");
-let joyPointerId = null;
-
 joystickEl.addEventListener("pointerdown", (e) => {
+  if (arcadiblePaused) return;
   sound.unlock();
   e.stopPropagation();
   joystickEl.setPointerCapture(e.pointerId);
@@ -1004,7 +1086,7 @@ joystickEl.addEventListener("pointerdown", (e) => {
 });
 
 joystickEl.addEventListener("pointermove", (e) => {
-  if (e.pointerId !== joyPointerId) return;
+  if (arcadiblePaused || e.pointerId !== joyPointerId) return;
   updateJoystick(e);
 });
 
@@ -1036,30 +1118,65 @@ function updateJoystick(e) {
 }
 
 document.getElementById("touch-jump").addEventListener("pointerdown", (e) => {
+  if (arcadiblePaused) return;
   e.stopPropagation();
   triggerJump();
 });
 document.getElementById("touch-dash").addEventListener("pointerdown", (e) => {
+  if (arcadiblePaused) return;
   e.stopPropagation();
   triggerDash();
 });
 
 // UI Buttons
+let resetArmed = false;
+let resetArmTimer = null;
+function disarmResetButton() {
+  resetArmed = false;
+  if (resetArmTimer) {
+    clearTimeout(resetArmTimer);
+    resetArmTimer = null;
+  }
+  if (btnResetProgress) {
+    btnResetProgress.textContent = "Reset Progress";
+  }
+}
+
 btnStages.addEventListener("click", () => {
+  if (arcadiblePaused) return;
   sound.unlock();
+  disarmResetButton();
   setModalOpen(!paused);
 });
-btnResume.addEventListener("click", () => setModalOpen(false));
+btnResume.addEventListener("click", () => {
+  disarmResetButton();
+  setModalOpen(false);
+});
 btnRestartStage.addEventListener("click", () => {
+  disarmResetButton();
   selectStage(activeStage.id, 0);
   setModalOpen(false);
 });
+if (btnResetProgress) {
+  btnResetProgress.addEventListener("click", async () => {
+    if (!resetArmed) {
+      resetArmed = true;
+      btnResetProgress.textContent = "Confirm Reset All";
+      resetArmTimer = setTimeout(disarmResetButton, 4000);
+      return;
+    }
+    disarmResetButton();
+    const res = await saveManager.resetProgress();
+    if (res.ok) {
+      buildStageScene(1, 0, [], 0);
+      setModalOpen(false);
+      showToast("Progress Reset — Stage 1: Prism Causeway");
+    }
+  });
+}
 btnMute.addEventListener("click", () => {
-  sound.unlock();
-  const nextMuted = !sound.muted;
-  sound.setMuted(nextMuted);
-  saveManager.saveSettings({ muted: nextMuted });
-  updateHUD();
+  if (arcadiblePaused) return;
+  toggleMute();
 });
 btnRetrySave.addEventListener("click", async () => {
   const res = await saveManager.loadProgress();
@@ -1071,39 +1188,6 @@ btnRetrySave.addEventListener("click", async () => {
   }
 });
 
-// Pause & save continuously when page hides or blurs
-function handleVisibilityOrHide() {
-  if (document.hidden) {
-    sound.setPaused(true);
-    saveManager.writeProgress({
-      currentStage: activeStage.id,
-      currentCheckpoint: activeCheckpointIndex,
-      currentStageShards: Array.from(collectedShardIds),
-      currentStageElapsed: Number(stageElapsed.toFixed(1)),
-    });
-  } else if (!paused) {
-    sound.setPaused(false);
-  }
-}
-document.addEventListener("visibilitychange", handleVisibilityOrHide);
-addEventListener("pagehide", () => {
-  saveManager.writeProgress({
-    currentStage: activeStage.id,
-    currentCheckpoint: activeCheckpointIndex,
-    currentStageShards: Array.from(collectedShardIds),
-    currentStageElapsed: Number(stageElapsed.toFixed(1)),
-  });
-});
-addEventListener("blur", () => {
-  sound.setPaused(true);
-});
-addEventListener("focus", () => {
-  if (!paused) sound.setPaused(false);
-});
-
-new ResizeObserver(resize).observe(canvas);
-resize();
-
 // Expose clean controller hook for testing & store media recording
 window.__aetherGame = {
   getState: () => ({
@@ -1114,6 +1198,9 @@ window.__aetherGame = {
     unlockedStage: saveManager.progress.unlockedStage,
     completedStages: saveManager.progress.completedStages,
     where: saveManager.where,
+    sdkVersion: arcadible.version,
+    running,
+    arcadiblePaused,
     playerPos: { x: player.pos.x, y: player.pos.y, z: player.pos.z },
   }),
   warpToCheckpoint: async (cpIdx) => {
@@ -1140,21 +1227,82 @@ window.__aetherGame = {
   },
 };
 
-// Startup: await arcadible.ready, load saved stage/checkpoint progress, and resume where player left off
-const initResult = await saveManager.init();
-sound.setMuted(saveManager.settings.muted);
+// --- Arcadible Startup, Pause/Resume, and Splash -----------------------------
 
-if (saveManager.where === "memory") {
-  showNotice("Progress won't be kept after you close the game (browser storage is restricted).", false);
+// Hold Arcadible's splash until saves are loaded and the first 3D frame is drawn.
+// Called before anything else is awaited.
+await arcadible.init({ splash: true });
+arcadible.splash.progress(0.25);
+
+// Pause when Arcadible says: stop the loop, silence audio, release held inputs,
+// draw nothing over the game, and return the save promise so Arcadible waits on close.
+arcadible.on("pause", async () => {
+  arcadiblePaused = true;
+  stopLoop();
+  sound.setPaused(true);
+  releaseHeldInputs();
+  await saveCurrentCheckpointProgress();
+});
+
+arcadible.on("resume", () => {
+  arcadiblePaused = false;
+  if (!paused) {
+    sound.setPaused(false);
+  }
+  startLoop();
+});
+
+// Off Arcadible (where arcadible.build is null), pause and save on visibilitychange/pagehide
+// so standalone dev servers don't keep running or lose progress in hidden tabs.
+if (arcadible.build === null) {
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      arcadiblePaused = true;
+      stopLoop();
+      sound.setPaused(true);
+      releaseHeldInputs();
+      saveCurrentCheckpointProgress();
+    } else {
+      arcadiblePaused = false;
+      if (!paused) {
+        sound.setPaused(false);
+      }
+      startLoop();
+    }
+  });
+  addEventListener("pagehide", () => {
+    saveCurrentCheckpointProgress();
+  });
 }
 
-const p = saveManager.progress;
-buildStageScene(p.currentStage, p.currentCheckpoint, p.currentStageShards, p.currentStageElapsed);
+try {
+  const initResult = await saveManager.init();
+  arcadible.splash.progress(0.7);
+  sound.setMuted(saveManager.settings.muted);
 
-if (initResult.ok && initResult.hadExistingSave) {
-  const cpLabel =
-    activeStage.checkpoints[activeCheckpointIndex]?.label || `Checkpoint ${activeCheckpointIndex + 1}`;
-  showToast(`Resumed Stage ${activeStage.id}: ${activeStage.name} (${cpLabel})`, 3200);
+  if (saveManager.where === "memory") {
+    showNotice("Progress won't be kept after you close the game (browser storage is restricted).", false);
+  }
+
+  const p = saveManager.progress;
+  buildStageScene(p.currentStage, p.currentCheckpoint, p.currentStageShards, p.currentStageElapsed);
+
+  // Fit canvas and draw the first frame before taking down Arcadible's splash.
+  resize();
+  new ResizeObserver(resize).observe(canvas);
+  arcadible.splash.progress(1);
+
+  const playerName = arcadible.players.primary?.name;
+  if (initResult.ok && initResult.hadExistingSave) {
+    const cpLabel =
+      activeStage.checkpoints[activeCheckpointIndex]?.label ||
+      `Checkpoint ${activeCheckpointIndex + 1}`;
+    const prefix = playerName ? `Welcome back, ${playerName} — ` : "Resumed ";
+    showToast(`${prefix}Stage ${activeStage.id}: ${activeStage.name} (${cpLabel})`, 3200);
+  } else if (playerName) {
+    showToast(`Welcome, ${playerName}!`, 2600);
+  }
+} finally {
+  await arcadible.splash.hide();
+  startLoop();
 }
-
-requestAnimationFrame(frame);

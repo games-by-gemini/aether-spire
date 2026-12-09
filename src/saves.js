@@ -1,4 +1,4 @@
-import { arcadible } from "./vendor/arcadible-sdk/index.js";
+import { arcadible, isArcadibleError } from "@arcadible/sdk";
 
 const PROGRESS_KEY = "progress";
 const SETTINGS_KEY = "settings";
@@ -16,6 +16,25 @@ export function parseSemver(version) {
   };
 }
 
+function comparePrerelease(preA, preB) {
+  const partsA = preA.split(".");
+  const partsB = preB.split(".");
+  const len = Math.max(partsA.length, partsB.length);
+  for (let i = 0; i < len; i++) {
+    if (i >= partsA.length) return -1;
+    if (i >= partsB.length) return 1;
+    const idA = partsA[i];
+    const idB = partsB[i];
+    if (idA === idB) continue;
+    const numA = /^\d+$/.test(idA);
+    const numB = /^\d+$/.test(idB);
+    if (numA && numB) return Number(idA) > Number(idB) ? 1 : -1;
+    if (numA !== numB) return numA ? -1 : 1;
+    return idA > idB ? 1 : -1;
+  }
+  return 0;
+}
+
 // Returns true if versionA is strictly newer than versionB according to SemVer.
 export function isNewer(versionA, versionB) {
   const a = parseSemver(versionA);
@@ -26,7 +45,7 @@ export function isNewer(versionA, versionB) {
   if (a.patch !== b.patch) return a.patch > b.patch;
   if (!a.prerelease && b.prerelease) return true;
   if (a.prerelease && !b.prerelease) return false;
-  if (a.prerelease && b.prerelease) return a.prerelease > b.prerelease;
+  if (a.prerelease && b.prerelease) return comparePrerelease(a.prerelease, b.prerelease) > 0;
   return false;
 }
 
@@ -49,10 +68,13 @@ export function migrateProgress(raw) {
   const base = createDefaultProgress();
   if (!raw || typeof raw !== "object") return base;
 
-  const currentStage = Math.max(1, Math.min(5, Number(raw.currentStage ?? raw.stage ?? raw.level ?? 1) || 1));
+  const currentStage = Math.max(
+    1,
+    Math.min(5, Number(raw.currentStage ?? raw.stage ?? raw.level ?? 1) || 1)
+  );
   const unlockedStage = Math.max(
     currentStage,
-    Math.min(5, Number(raw.unlockedStage ?? raw.maxStage ?? currentStage) || 1)
+    Math.min(5, Number(raw.unlockedStage ?? raw.maxStage ?? currentStage) || currentStage)
   );
   const currentCheckpoint = Math.max(0, Number(raw.currentCheckpoint ?? raw.checkpoint ?? 0) || 0);
   const currentStageShards = Array.isArray(raw.currentStageShards)
@@ -62,18 +84,26 @@ export function migrateProgress(raw) {
 
   const completedStages = {};
   if (raw.completedStages && typeof raw.completedStages === "object") {
-    for (const [k, v] of Object.entries(raw.completedStages)) {
-      if (v && typeof v === "object") {
-        completedStages[k] = {
-          bestTime: Number(v.bestTime) || 0,
-          shardsCollected: Number(v.shardsCollected) || 0,
-          totalShards: Number(v.totalShards) || 0,
-          stars: Math.max(1, Math.min(3, Number(v.stars) || 1)),
-          completions: Math.max(1, Number(v.completions) || 1),
+    for (const [k, val] of Object.entries(raw.completedStages)) {
+      const stNum = Number(k);
+      if (stNum >= 1 && stNum <= 5 && val && typeof val === "object") {
+        completedStages[stNum] = {
+          bestTime: Math.max(0, Number(val.bestTime) || 0),
+          shardsCollected: Math.max(0, Number(val.shardsCollected) || 0),
+          totalShards: Math.max(0, Number(val.totalShards) || 0),
+          stars: Math.max(1, Math.min(3, Number(val.stars) || 1)),
+          completions: Math.max(1, Number(val.completions) || 1),
         };
       }
     }
   }
+
+  let computedTotalShards = Number(raw.totalShards) || 0;
+  let sumCompletedShards = 0;
+  for (const rec of Object.values(completedStages)) {
+    sumCompletedShards += rec.shardsCollected;
+  }
+  computedTotalShards = Math.max(computedTotalShards, sumCompletedShards);
 
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -83,15 +113,16 @@ export function migrateProgress(raw) {
     currentStageElapsed,
     unlockedStage,
     completedStages,
-    totalShards: Math.max(0, Number(raw.totalShards) || 0),
+    totalShards: computedTotalShards,
     totalResets: Math.max(0, Number(raw.totalResets) || 0),
     updatedAt: Number(raw.updatedAt) || Date.now(),
   };
 }
 
-// Merge two progress states so multi-tab writes never lose unlocked stages or best records.
+// Safely merges an existing stored save (e.g. from another open tab) with local updates
+// so unlocked stages, best times, stars, and shard records never regress.
 export function mergeProgress(olderOrOtherTab, latestLocal) {
-  if (!olderOrOtherTab) return latestLocal;
+  if (!olderOrOtherTab) return migrateProgress(latestLocal);
   const a = migrateProgress(olderOrOtherTab);
   const b = migrateProgress(latestLocal);
 
@@ -125,10 +156,12 @@ export function mergeProgress(olderOrOtherTab, latestLocal) {
 }
 
 export class SaveManager {
-  constructor() {
+  constructor(sdk = arcadible) {
+    this.sdk = sdk;
     this.ready = false;
     this.where = "game";
     this.build = null;
+    this.player = null;
     this.loadError = null;
     this.fromNewerVersion = false;
     this.newerVersionString = null;
@@ -136,6 +169,7 @@ export class SaveManager {
     this.settings = { muted: false, cameraSensitivity: 1.0 };
     this.hadExistingSave = false;
     this.onStatusChange = null;
+    this._writeChain = Promise.resolve();
   }
 
   notify(status) {
@@ -144,11 +178,12 @@ export class SaveManager {
     }
   }
 
-  async init() {
-    await arcadible.ready;
+  async init(options) {
+    await this.sdk.init(options);
     this.ready = true;
-    this.where = arcadible.saves.where || "game";
-    this.build = arcadible.build || null;
+    this.where = this.sdk.saves.where || "game";
+    this.build = this.sdk.build || null;
+    this.player = this.sdk.players?.primary ?? null;
 
     await this.loadSettings();
     return await this.loadProgress();
@@ -156,8 +191,8 @@ export class SaveManager {
 
   async loadSettings() {
     try {
-      const raw = await arcadible.saves.read(SETTINGS_KEY);
-      if (raw) {
+      const raw = await this.sdk.saves.read(SETTINGS_KEY);
+      if (raw !== null) {
         const parsed = JSON.parse(raw);
         this.settings = {
           muted: Boolean(parsed.muted),
@@ -172,7 +207,7 @@ export class SaveManager {
   async saveSettings(partial) {
     this.settings = { ...this.settings, ...partial };
     try {
-      await arcadible.saves.write(SETTINGS_KEY, JSON.stringify(this.settings));
+      await this.sdk.saves.write(SETTINGS_KEY, JSON.stringify(this.settings));
     } catch {
       // Ignore settings write failure
     }
@@ -181,12 +216,10 @@ export class SaveManager {
   async loadProgress() {
     this.loadError = null;
     try {
-      const rawStr = await arcadible.saves.read(PROGRESS_KEY);
+      const rawStr = await this.sdk.saves.read(PROGRESS_KEY);
       let info = null;
-      try {
-        info = arcadible.saves.infoSync(PROGRESS_KEY);
-      } catch {
-        info = await arcadible.saves.info(PROGRESS_KEY).catch(() => null);
+      if (rawStr !== null) {
+        info = await this.sdk.saves.info(PROGRESS_KEY);
       }
 
       if (info?.version && this.build?.version && isNewer(info.version, this.build.version)) {
@@ -197,7 +230,7 @@ export class SaveManager {
         this.newerVersionString = null;
       }
 
-      if (rawStr) {
+      if (rawStr !== null) {
         this.hadExistingSave = true;
         const parsed = JSON.parse(rawStr);
         this.progress = migrateProgress(parsed);
@@ -208,36 +241,45 @@ export class SaveManager {
       return { ok: true, progress: this.progress, hadExistingSave: this.hadExistingSave };
     } catch (err) {
       const code = err?.code || "unavailable";
+      const retry = isArcadibleError(err) ? err.retry : "later";
       this.loadError = {
         code,
+        retry,
         message: err?.message || "Saves could not be reached. Retry before saving over progress.",
       };
-      this.notify({ type: "error", code, message: this.loadError.message });
+      this.notify({ type: "error", code, retry, message: this.loadError.message });
       return { ok: false, error: this.loadError, progress: this.progress };
     }
   }
 
-  async writeProgress(patch = {}) {
-    // Never overwrite a player's progress if the initial load failed or came from a newer version
+  writeProgress(patch = {}) {
+    const task = () => this._performWriteProgress(patch);
+    const next = this._writeChain.then(task, task);
+    this._writeChain = next.catch(() => {});
+    return next;
+  }
+
+  async _performWriteProgress(patch = {}) {
+    // Never overwrite a player's progress if the initial load failed
     if (this.loadError) {
       return { ok: false, skipped: "load_error" };
     }
 
-    // Read before write (sync from memory after ready) to merge multi-tab state
+    // Read before write via async SDK 1.7.4 saves API to merge multi-tab state and guard newer versions
     let latestSynced = null;
     if (this.ready) {
       try {
-        const info = arcadible.saves.infoSync(PROGRESS_KEY);
-        if (info?.version && this.build?.version && isNewer(info.version, this.build.version)) {
-          this.fromNewerVersion = true;
-          this.newerVersionString = info.version;
-        }
-        const existingStr = arcadible.saves.readSync(PROGRESS_KEY);
-        if (existingStr) {
+        const existingStr = await this.sdk.saves.read(PROGRESS_KEY);
+        if (existingStr !== null) {
+          const info = await this.sdk.saves.info(PROGRESS_KEY);
+          if (info?.version && this.build?.version && isNewer(info.version, this.build.version)) {
+            this.fromNewerVersion = true;
+            this.newerVersionString = info.version;
+          }
           latestSynced = JSON.parse(existingStr);
         }
       } catch {
-        // Sync read throws unavailable only if saves took >10s and still haven't arrived
+        // Proceed with in-memory progress if pre-write read fails transiently
       }
     }
 
@@ -260,13 +302,15 @@ export class SaveManager {
     const maxAttempts = 2;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        await arcadible.saves.write(PROGRESS_KEY, payload);
+        await this.sdk.saves.write(PROGRESS_KEY, payload);
         this.notify({ type: "saved", progress: this.progress });
         return { ok: true, progress: this.progress };
       } catch (err) {
         const code = err?.code || "unavailable";
-        const retryable = code === "busy" || code === "timeout" || code === "unavailable";
-        if (retryable && attempt < maxAttempts) {
+        const shouldRetryNow = isArcadibleError(err)
+          ? err.retry === "yes"
+          : code === "busy" || code === "unavailable";
+        if (shouldRetryNow && attempt < maxAttempts) {
           await new Promise((r) => setTimeout(r, 350));
           continue;
         }
@@ -274,12 +318,41 @@ export class SaveManager {
           type: "save_warning",
           code,
           message:
-            code === "full" || code === "too_large" || code === "too_many"
+            code === "full" || code === "too_large"
               ? "Device save storage is full."
               : "Could not save right now; will retry at next checkpoint.",
         });
         return { ok: false, code };
       }
     }
+  }
+
+  resetProgress() {
+    const task = async () => {
+      if (this.loadError) {
+        return { ok: false, skipped: "load_error" };
+      }
+      if (this.fromNewerVersion) {
+        return { ok: false, skipped: "newer_version" };
+      }
+      try {
+        await this.sdk.saves.remove(PROGRESS_KEY);
+        this.progress = createDefaultProgress();
+        this.hadExistingSave = false;
+        this.notify({ type: "saved", progress: this.progress });
+        return { ok: true, progress: this.progress };
+      } catch (err) {
+        const code = err?.code || "unavailable";
+        this.notify({
+          type: "save_warning",
+          code,
+          message: "Could not reset progress right now.",
+        });
+        return { ok: false, code };
+      }
+    };
+    const next = this._writeChain.then(task, task);
+    this._writeChain = next.catch(() => {});
+    return next;
   }
 }

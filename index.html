@@ -38,6 +38,7 @@
         display: block;
         width: 100%;
         height: 100%;
+        outline: none;
         touch-action: none;
       }
       #hud {
@@ -136,6 +137,14 @@
       }
       .hud-btn:active {
         transform: translateY(0);
+      }
+      .hud-btn.danger {
+        border-color: rgba(248, 113, 113, 0.48);
+        color: #fecaca;
+      }
+      .hud-btn.danger:hover {
+        background: rgba(127, 29, 29, 0.75);
+        border-color: #f87171;
       }
       #toast-banner {
         align-self: center;
@@ -311,7 +320,6 @@
         }
       }
     </style>
-    <script src="/arcadible/sdk/v1.js"></script>
   </head>
   <body>
     <canvas id="main"></canvas>
@@ -361,7 +369,8 @@
         <div class="controls-hint" id="controls-hint">
           <kbd>WASD</kbd> / <kbd>Arrows</kbd> Roll &nbsp;&bull;&nbsp; <kbd>Space</kbd> Jump &amp;
           Double-Jump &nbsp;&bull;&nbsp; <kbd>Shift</kbd> Pulse Dash &nbsp;&bull;&nbsp;
-          <kbd>R</kbd> Checkpoint &nbsp;&bull;&nbsp; <kbd>P</kbd> Stages
+          <kbd>R</kbd> Checkpoint &nbsp;&bull;&nbsp; <kbd>M</kbd> Audio &nbsp;&bull;&nbsp;
+          <kbd>P</kbd> Stages
         </div>
 
         <div id="touch-controls">
@@ -384,12 +393,19 @@
         </p>
         <div class="stage-list" id="stage-list"></div>
         <div style="display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap">
-          <button type="button" class="hud-btn" id="btn-restart-stage">Restart Current Stage</button>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap">
+            <button type="button" class="hud-btn" id="btn-restart-stage">
+              Restart Current Stage
+            </button>
+            <button type="button" class="hud-btn danger" id="btn-reset-progress">
+              Reset Progress
+            </button>
+          </div>
           <button type="button" class="hud-btn" id="btn-resume">Resume Ascension</button>
         </div>
       </div>
     </div>
 
-    <script type="module" src="./main.js"></script>
+    <script type="module" src="./src/main.js"></script>
   </body>
 </html>
